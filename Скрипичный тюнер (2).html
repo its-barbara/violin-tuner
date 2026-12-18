@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Скрипичный тюнер</title>
+<meta name="claude:search" content="Тюнер для скрипки: слушает микрофон и показывает, какая нота звучит и чисто ли она сыграна, стрелкой и цветом. Есть режим настройки струн соль, ре, ля, ми и кнопки, которые проигрывают эталонную ноту. Строгая проверка: зелёный только при отклонении до 5 центов.">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#16110e;--wood:#2a1d16;--ink:#f6efe6;--dim:#b8a99a;--ok:#3ddc84;--near:#ffd23f;--off:#ff6b5b}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,system-ui,-apple-system,sans-serif;overflow-x:clip;
+ padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+main{max-width:760px;margin:0 auto;display:grid;gap:16px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:clamp(26px,5vw,36px);line-height:1.05;margin:0;font-weight:800}
+.tabs{display:flex;background:var(--wood);border-radius:999px;padding:4px}
+.tabs button{border:0;background:none;color:var(--dim);font:700 16px Manrope,sans-serif;padding:10px 18px;border-radius:999px;min-height:44px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#dial{background:var(--wood);border-radius:28px;padding:20px 16px 16px;text-align:center;position:relative}
+#tgt{display:inline-block;background:#163322;border:2px solid var(--ok);border-radius:999px;padding:6px 14px;font-weight:700;margin-bottom:8px;cursor:pointer}
+#name{font-size:clamp(56px,14vw,96px);font-weight:800;line-height:1}
+#sub{color:var(--dim);font-size:17px;min-height:26px}
+svg{width:100%;height:auto;display:block}
+#verdict{font-size:clamp(22px,5vw,30px);font-weight:800;min-height:40px;margin-top:4px}
+#hint{color:var(--dim);min-height:24px}
+#cents{font-variant-numeric:tabular-nums}
+canvas{width:100%;height:90px;display:block;background:#120d0b;border-radius:16px}
+.row{display:grid;gap:8px}
+.notes{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
+.notes button,.strings button,.btn{border:2px solid #4a3527;background:#21170f;color:var(--ink);font:700 16px Manrope,sans-serif;border-radius:14px;min-height:52px;cursor:pointer;padding:6px}
+.notes button small,.strings button small{display:block;font-weight:500;color:var(--dim);font-size:13px}
+.notes button[aria-pressed=true],.strings button[aria-pressed=true]{border-color:var(--ok);background:#163322}
+.strings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.strings button{min-height:72px;font-size:22px}
+button:focus-visible{outline:3px solid var(--near);outline-offset:2px}
+h2{font-size:18px;margin:4px 0 0}
+p{margin:0;color:var(--dim)}
+#start{position:absolute;inset:0;border-radius:28px;background:rgba(22,17,14,.93);display:grid;place-content:center;gap:12px;padding:20px}
+#start button{background:var(--ok);color:#06220f;border:0;font:800 20px Manrope,sans-serif;border-radius:999px;padding:16px 28px;min-height:56px;cursor:pointer}
+.set{display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:var(--dim)}
+.set button{min-width:44px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <h1>Скрипичный тюнер</h1>
+ <div class="tabs" role="group" aria-label="Режим">
+  <button id="tabNotes" aria-pressed="true">Ноты</button>
+  <button id="tabStrings" aria-pressed="false">Струны</button>
+ </div>
+</header>
+
+<section id="dial" aria-live="polite">
+ <div id="tgt" hidden></div>
+ <div id="name">—</div>
+ <div id="sub">Сыграйте ноту</div>
+ <svg viewBox="0 0 400 200" aria-hidden="true">
+  <path d="M49.6 135.3 A160 160 0 0 1 350.4 135.3" fill="none" stroke="#4a3527" stroke-width="14" stroke-linecap="round"/>
+  <path id="zoneNear" fill="none" stroke="#5c4a1c" stroke-width="14"/>
+  <path id="zoneOk" fill="none" stroke="#1f6b41" stroke-width="14"/>
+  <g font-size="13" fill="#b8a99a" text-anchor="middle" font-family="Manrope,sans-serif">
+   <text x="34" y="165">ниже</text><text x="366" y="165">выше</text>
+  </g>
+  <line id="needle" x1="200" y1="190" x2="200" y2="48" stroke="#f6efe6" stroke-width="5" stroke-linecap="round" style="transition:transform .08s linear;transform-origin:200px 190px"/>
+  <circle cx="200" cy="190" r="9" fill="#f6efe6"/>
+ </svg>
+ <div id="verdict"></div>
+ <div id="hint"></div>
+ <div id="start">
+  <button id="go">Включить микрофон</button>
+  <p id="startMsg">Браузер спросит разрешение на микрофон — нажмите «Разрешить».</p>
+ </div>
+</section>
+
+<canvas id="trace" aria-label="График чистоты за последние секунды"></canvas>
+
+<section class="row" id="notesPanel">
+ <h2>Эталон и цель</h2>
+ <p>Нажмите ноту: она прозвучит, и тюнер будет проверять именно её. Нажмите ещё раз, чтобы убрать цель.</p>
+ <div class="notes" id="notes"></div>
+</section>
+
+<section class="row" id="stringsPanel" hidden>
+ <h2>Настройка струн</h2>
+ <p>Играйте открытую струну смычком. Нажмите на струну, чтобы услышать, как она должна звучать.</p>
+ <div class="strings" id="strings"></div>
+</section>
+
+<section class="row">
+ <h2>Как читать</h2>
+ <p><b style="color:var(--ok)">Зелёный</b> — чисто (отклонение до 5 центов, строго). <b style="color:var(--near)">Жёлтый</b> — почти (до 15). <b style="color:var(--off)">Красный</b> — фальшиво. Цент — сотая часть полутона.</p>
+ <div class="set">Ля = <button class="btn" id="aDown" aria-label="Ниже">−</button><b id="aVal">440</b> Гц<button class="btn" id="aUp" aria-label="Выше">+</button></div>
+</section>
+</main>
+<script>
+// YIN: частота основного тона (Гц) и уверенность 0..1, или null
+function detectPitch(buf, sr) {
+  const W = Math.floor(buf.length / 2);
+  let rms = 0;
+  for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / buf.length);
+  if (rms < 0.006) return null;
+  const tMin = Math.floor(sr / 2000), tMax = Math.min(W - 2, Math.ceil(sr / 170));
+  const d = new Float32Array(tMax + 2);
+  for (let t = 1; t <= tMax + 1; t++) {
+    let s = 0;
+    for (let i = 0; i < W; i++) { const x = buf[i] - buf[i + t]; s += x * x; }
+    d[t] = s;
+  }
+  const c = new Float32Array(tMax + 2); c[0] = 1;
+  let run = 0;
+  for (let t = 1; t <= tMax + 1; t++) { run += d[t]; c[t] = run ? d[t] * t / run : 1; }
+  let tau = -1;
+  for (let t = tMin; t <= tMax; t++) {
+    if (c[t] < 0.15) { while (t + 1 <= tMax && c[t + 1] < c[t]) t++; tau = t; break; }
+  }
+  if (tau < 0) return null;
+  const a = c[tau - 1], b = c[tau], e = c[tau + 1];
+  const den = a + e - 2 * b;
+  const shift = den ? (a - e) / (2 * den) : 0;
+  return { f: sr / (tau + shift), conf: 1 - b, rms };
+}
+</script><script>
+{
+const RU = ["До","До♯","Ре","Ми♭","Ми","Фа","Фа♯","Соль","Соль♯","Ля","Си♭","Си"];
+const LAT = ["C","C♯","D","E♭","E","F","F♯","G","G♯","A","B♭","B"];
+const OCT = {3:"малая октава",4:"первая октава",5:"вторая октава",6:"третья октава",7:"четвёртая октава"};
+const STR = [{m:55,n:"Соль"},{m:62,n:"Ре"},{m:69,n:"Ля"},{m:76,n:"Ми"}];
+const PANEL = [55,57,59,60,62,64,65,66,67,69,71,72,74,76,77,78,79,81,83];  // первая позиция
+const $ = id => document.getElementById(id);
+let A4 = 440, mode = "notes", target = null, ctx = null, an = null, buf = null, mute = 0;
+try { A4 = +localStorage.getItem("tunerA4") || 440; } catch (e) {}
+const hist = [], recent = [];
+const fOf = m => A4 * 2 ** ((m - 69) / 12);
+const label = m => RU[m % 12] + " · " + LAT[m % 12] + (Math.floor(m / 12) - 1);
+
+// дуги зон
+const P = a => [200 + 160 * Math.sin(a), 190 - 160 * Math.cos(a)].map(v => v.toFixed(1)).join(" ");
+const arc = (c1, c2) => { const a = c1 / 50 * 1.222, b = c2 / 50 * 1.222; return `M${P(a)} A160 160 0 0 1 ${P(b)}`; };
+$("zoneNear").setAttribute("d", arc(-15, 15)); $("zoneOk").setAttribute("d", arc(-5, 5));
+
+function drawButtons() {
+  $("notes").innerHTML = PANEL.map(m => `<button data-m="${m}" aria-pressed="${m === target}">${RU[m % 12]}<small>${LAT[m % 12]}${Math.floor(m / 12) - 1}</small></button>`).join("");
+  $("strings").innerHTML = STR.map(s => `<button data-m="${s.m}" aria-pressed="false">${s.n}<small>${LAT[s.m % 12]}${Math.floor(s.m / 12) - 1}</small></button>`).join("");
+  $("aVal").textContent = A4;
+}
+drawButtons();
+
+function tone(m) {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume();
+  const t = ctx.currentTime, f = fOf(m), g = ctx.createGain(), lp = ctx.createBiquadFilter();
+  lp.type = "lowpass"; lp.frequency.value = Math.min(4000, f * 6);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.08);
+  g.gain.setValueAtTime(0.18, t + 1.4); g.gain.linearRampToValueAtTime(0, t + 1.8);
+  const o = ctx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f;
+  const v = ctx.createOscillator(); v.frequency.value = 5; const vg = ctx.createGain(); vg.gain.value = f * 0.002;
+  v.connect(vg); vg.connect(o.frequency);
+  o.connect(lp); lp.connect(g); g.connect(ctx.destination);
+  o.start(t); v.start(t); o.stop(t + 1.85); v.stop(t + 1.85);
+  mute = performance.now() + 1950;              // чтобы тюнер не слушал сам себя
+}
+
+$("notes").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const m = +b.dataset.m; target = target === m ? null : m;
+  if (target !== null) tone(m);
+  drawButtons(); showTgt();
+});
+function showTgt() { const t = $("tgt"); t.hidden = target === null || mode !== "notes"; if (target !== null) t.textContent = "Проверяю только " + RU[target % 12] + " · убрать ✕"; }
+$("tgt").onclick = () => { target = null; drawButtons(); showTgt(); };
+$("strings").addEventListener("click", e => { const b = e.target.closest("button"); if (b) tone(+b.dataset.m); });
+function setMode(m) {
+  mode = m; $("tabNotes").setAttribute("aria-pressed", m === "notes"); $("tabStrings").setAttribute("aria-pressed", m === "strings");
+  $("notesPanel").hidden = m !== "notes"; $("stringsPanel").hidden = m !== "strings"; showTgt();
+}
+$("tabNotes").onclick = () => setMode("notes"); $("tabStrings").onclick = () => setMode("strings");
+const setA = d => { A4 = Math.max(430, Math.min(450, A4 + d)); try { localStorage.setItem("tunerA4", A4); } catch (e) {} drawButtons(); };
+$("aDown").onclick = () => setA(-1); $("aUp").onclick = () => setA(1);
+
+$("go").onclick = async () => {
+  try {
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const src = ctx.createMediaStreamSource(s);
+    an = ctx.createAnalyser(); an.fftSize = 4096; src.connect(an);
+    buf = new Float32Array(an.fftSize);
+    $("start").hidden = true;
+    setInterval(listen, 45);
+  } catch (err) {
+    $("startMsg").textContent = "Микрофон недоступен. Откройте эту страницу в Safari или Chrome и разрешите доступ к микрофону (" + err.name + ").";
+  }
+};
+
+function show(color, name, sub, verdict, hint, cents) {
+  $("name").textContent = name; $("name").style.color = color;
+  $("sub").textContent = sub; $("verdict").textContent = verdict; $("verdict").style.color = color; $("hint").textContent = hint;
+  const c = Math.max(-50, Math.min(50, cents ?? 0));
+  $("needle").style.transform = `rotate(${c / 50 * 70}deg)`;
+  $("needle").style.stroke = cents === null ? "#6b5a4c" : color;
+}
+
+function listen() {
+  if (performance.now() < mute) return;
+  an.getFloatTimeDomainData(buf);
+  const r = detectPitch(buf, ctx.sampleRate);
+  if (!r || r.conf < 0.8) { recent.length = 0; hist.push(null); trim(); draw(); fade(); return; }
+  recent.push(r.f); if (recent.length > 9) recent.shift();
+  const f = [...recent].sort((a, b) => a - b)[recent.length >> 1];
+  const midi = 69 + 12 * Math.log2(f / A4);
+  let ref = Math.round(midi);
+  if (mode === "strings") ref = STR.reduce((a, s) => Math.abs(s.m - midi) < Math.abs(a - midi) ? s.m : a, 55);
+  const want = mode === "notes" && target !== null ? target : ref;
+  const cents = Math.round((midi - want) * 100);
+  const near = Math.round(midi);
+  hist.push(Math.abs(cents) <= 60 ? cents : (cents > 0 ? 60 : -60)); trim(); draw();
+  const a = Math.abs(cents);
+  const col = a <= 5 ? "var(--ok)" : a <= 15 ? "var(--near)" : "var(--off)";
+  const dir = cents > 0 ? "выше" : "ниже";
+  const wrong = mode === "notes" && target !== null && a > 50;
+  const sub = `${OCT[Math.floor((wrong ? near : want) / 12) - 1] || ""} · ${f.toFixed(1)} Гц` + (wrong ? "" : " · <span id=cents></span>");
+  let verdict, hint;
+  if (mode === "strings") {
+    verdict = a <= 5 ? "Струна настроена" : a <= 15 ? `Чуть ${dir}` : `Струна ${dir}`;
+    hint = a <= 5 ? "" : cents > 0 ? "Немного ослабьте струну (машинку против часовой стрелки)" : "Немного подтяните струну (машинку по часовой стрелке)";
+  } else if (target !== null && Math.abs(near - target) >= 1 && a > 50) {
+    verdict = `Это ${RU[near % 12]}, а нужно ${RU[target % 12]}`;
+    hint = near > target ? "Палец слишком высоко: сдвиньте к колкам или возьмите другой палец" : "Палец слишком низко: сдвиньте к подставке или возьмите другой палец";
+  } else {
+    verdict = a <= 5 ? "Чисто!" : a <= 15 ? `Почти, чуть ${dir}` : `Фальшиво: ${dir}`;
+    hint = a <= 5 ? "" : cents > 0 ? "Сдвиньте палец чуть к колкам" : "Сдвиньте палец чуть к подставке";
+  }
+  show(col, RU[(wrong ? near : want) % 12], "", verdict, hint, cents);
+  $("sub").innerHTML = sub;
+  if (!wrong) $("cents").textContent = (cents > 0 ? "+" : "") + cents + " " + (a % 10 === 1 && a % 100 !== 11 ? "цент" : [2,3,4].includes(a % 10) && ![12,13,14].includes(a % 100) ? "цента" : "центов");
+}
+let quiet = 0;
+function fade() { if (++quiet > 30) { quiet = 0; show("var(--ink)", "—", "Сыграйте ноту", "", "", null); } }
+function trim() { quiet = 0; while (hist.length > 130) hist.shift(); }
+
+const cv = $("trace"), g2 = cv.getContext("2d");
+function draw() {
+  const w = cv.clientWidth, h = cv.clientHeight, d = devicePixelRatio || 1;
+  if (cv.width !== w * d) { cv.width = w * d; cv.height = h * d; }
+  g2.setTransform(d, 0, 0, d, 0, 0); g2.clearRect(0, 0, w, h);
+  const y = c => h / 2 - c / 60 * (h / 2 - 6);
+  g2.fillStyle = "rgba(255,210,63,.12)"; g2.fillRect(0, y(15), w, y(-15) - y(15));
+  g2.fillStyle = "rgba(61,220,132,.25)"; g2.fillRect(0, y(5), w, y(-5) - y(5));
+  g2.lineWidth = 3; g2.lineJoin = "round";
+  const step = w / 130; let prev = null;
+  hist.forEach((c, i) => {
+    if (c === null) { prev = null; return; }
+    const x = i * step, yy = y(c), a = Math.abs(c);
+    g2.strokeStyle = a <= 5 ? "#3ddc84" : a <= 15 ? "#ffd23f" : "#ff6b5b";
+    g2.beginPath(); g2.moveTo(prev ? prev[0] : x - 1, prev ? prev[1] : yy); g2.lineTo(x, yy); g2.stroke();
+    prev = [x, yy];
+  });
+}
+new ResizeObserver(draw).observe(cv);
+}
+</script>
+</body>
+</html>
